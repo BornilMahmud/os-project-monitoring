@@ -20,7 +20,7 @@ teardown() {
     [ "$CFG_TEMP_ALERT_THRESHOLD" -eq 80 ]
     [ "$CFG_DISK_ALERT_THRESHOLD" -eq 90 ]
     [ "$CFG_HISTORY_RETENTION" -eq 60 ]
-    [ "$CFG_GRAPH_STYLE" = "braille" ]
+    [ "$CFG_GRAPH_STYLE" = "blocks" ]
     [ "$CFG_ENABLE_ALERTS" = "true" ]
 }
 

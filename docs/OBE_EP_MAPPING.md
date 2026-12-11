@@ -1,0 +1,30 @@
+# SMD-TUI 2.0 — OBE (CO1, CO2) & Complex Engineering (EP1–EP3, EA1–EA4) Mapping
+
+This concise reference maps **Course Outcomes (CO1, CO2)**, **Complex Engineering Problem attributes (EP1–EP3)**, and **Complex Engineering Activities (EA1, EA2, EA4)** directly to the 10-view (`1–9, 0`) hardware & process monitoring architecture of SMD-TUI 2.0.
+
+---
+
+## 1. Course Outcomes Mapping
+
+| Outcome | Focus Area | Implementation (`File` -> `Function`) | Why It Matters |
+| :--- | :--- | :--- | :--- |
+| **CO1** | OS Kernel Interfaces, Hardware & Sensor Telemetry | [collectors/system.sh](file:///c:/bnl/new/collectors/system.sh) (`system_collect`, `system_detect_virtualization`)<br>[collectors/cpu.sh](file:///c:/bnl/new/collectors/cpu.sh) (`cpu_collect_info`, `cpu_collect_load`, `cpu_collect_stat`)<br>[collectors/memory.sh](file:///c:/bnl/new/collectors/memory.sh) (`mem_collect`)<br>[collectors/storage.sh](file:///c:/bnl/new/collectors/storage.sh) (`storage_collect_io`, `storage_collect_filesystems`)<br>[collectors/network.sh](file:///c:/bnl/new/collectors/network.sh) (`network_collect_dev`)<br>[collectors/thermals.sh](file:///c:/bnl/new/collectors/thermals.sh) (`thermal_collect`, `_thermal_collect_wsl_host`)<br>[collectors/battery.sh](file:///c:/bnl/new/collectors/battery.sh) (`battery_collect`, `_battery_collect_wsl_host`) | Reads Linux `/proc`, `/sys`, and `df` directly in user space—and bridges WSL2 host CIM/WMI sensors—without `sudo` or background daemons. |
+| **CO2** | Process Management, Memory Accounting & Resource Scheduling Telemetry | [collectors/processes.sh](file:///c:/bnl/new/collectors/processes.sh) (`process_collect`, `process_parse_file`, `process_collect_host`)<br>[collectors/memory.sh](file:///c:/bnl/new/collectors/memory.sh) (`mem_collect`)<br>[ui/dashboard.sh](file:///c:/bnl/new/ui/dashboard.sh) (`render_view_processes`, `render_view_memory`, `render_view_cpu`) | Inspects live OS process CPU & memory scheduling rankings (`--sort=-%cpu`, `--sort=-%mem`), runnable vs. total kernel tasks, `MemAvailable` vs. buffers/cache/swap, and multi-core CPU load distribution. |
+
+---
+
+## 2. Complex Engineering Problem Attributes (EP1–EP3)
+
+| Attribute | Requirement | Where Implemented (`File` -> `Function`) | Engineering Benefit |
+| :--- | :--- | :--- | :--- |
+| **EP1**<br>Depth of Knowledge (K3–K6) | Apply systems engineering & OS fundamentals using kernel abstractions and low-level arithmetic | • **Kernel procfs/sysfs parsing**: `collectors/*.sh` (`/proc/stat`, `/proc/meminfo`, `/proc/diskstats`, `/proc/net/dev`, `/proc/loadavg`, `/sys/class/thermal`, `/sys/class/hwmon`, `/sys/class/power_supply`)<br>• **Pure Bash fixed-point math**: [core/calculations.sh](file:///c:/bnl/new/core/calculations.sh) (`calc_percent`, `calc_rate`, `format_bytes`, `format_speed`, `format_duration`)<br>• **Raw ANSI/TTY control**: [ui/components.sh](file:///c:/bnl/new/ui/components.sh) (`ui_init_term`, `ui_restore_term`) & [ui/input.sh](file:///c:/bnl/new/ui/input.sh) (`ui_read_input`) | Zero dependency on Python/Node/C; deterministic integer & scaled-100 formatting avoids floating-point drift and external forks. |
+| **EP2**<br>Range of Conflicting Requirements | Balance competing operational, security, and platform constraints | • **Responsiveness vs. Low CPU Overhead**: [app.sh](file:///c:/bnl/new/app.sh) (`main` polls keyboard at `0.2s` via `ui_read_input` while refreshing kernel collectors every `CFG_REFRESH_INTERVAL=2s`)<br>• **Deep Visibility vs. Strict Read-Only Safety**: [config/loader.sh](file:///c:/bnl/new/config/loader.sh) (`config_load_file`, `config_set_validated`) & [tests/regression/test_safety_audit.bats](file:///c:/bnl/new/tests/regression/test_safety_audit.bats)<br>• **Bare Metal vs. WSL2 Virtualization**: [collectors/battery.sh](file:///c:/bnl/new/collectors/battery.sh), [collectors/thermals.sh](file:///c:/bnl/new/collectors/thermals.sh), [collectors/storage.sh](file:///c:/bnl/new/collectors/storage.sh) (filters read-only `/usr/src` kernel-header virtual mounts while exposing real `/` & `/mnt/c`)<br>• **Flicker-Free Redraws vs. Terminal Width**: [ui/dashboard.sh](file:///c:/bnl/new/ui/dashboard.sh) (`dashboard_draw`, `_ui_box_line`) | Instant interactive switching across tabs 1–9, 0 without CPU spikes, zero shell-injection surface, accurate WSL2 host+guest visibility, and overlap-free terminal rendering. |
+| **EP3**<br>Depth of Analysis | Quantitative modeling, trend retention, anomaly detection, and reporting | • **Delta Rate & Throughput Modeling**: [collectors/cpu.sh](file:///c:/bnl/new/collectors/cpu.sh), [collectors/storage.sh](file:///c:/bnl/new/collectors/storage.sh), [collectors/network.sh](file:///c:/bnl/new/collectors/network.sh)<br>• **Bounded Ring-Buffer Statistics**: [core/history.sh](file:///c:/bnl/new/core/history.sh) (`history_push`, `history_get_min`, `history_get_max`, `history_get_avg`)<br>• **Deduplicated Multi-Tier Alerting**: [core/alerts.sh](file:///c:/bnl/new/core/alerts.sh) (`alerts_evaluate`, `_eval_threshold`)<br>• **Multi-Format Telemetry Export**: [core/export.sh](file:///c:/bnl/new/core/export.sh) (`export_report_html`, `export_report_txt`, `export_metrics_csv`) | Converts raw kernel jiffies/sectors/bytes into per-second rates, sliding-window trends, `WARNING`/`CRITICAL` alerts, and auditable HTML/TXT/CSV reports. |
+
+---
+
+## 3. Complex Engineering Activities (EA1, EA2, EA4)
+
+- **EA1 (Range of Resources):** Combines Linux `/proc` & `/sys` virtual filesystems, POSIX terminal capabilities (`tput`/`stty`), XDG Base Directory paths, Windows CIM/WMI laptop telemetry (`Win32_Battery`, `Win32_TemperatureProbe`, `Win32_Fan`, `Get-Process` under WSL2), and automated BATS tests.
+- **EA2 (Level of Interaction):** Coordinates 8 hardware collectors, bounded history buffers, threshold alerting, interactive 10-tab UI (`1–9, 0`), and headless exporters under a single event loop.
+- **EA4 (Familiarity & Innovation):** Delivers a Task-Manager-style ANSI TUI, live HTML report generator, and WSL2 host-guest hardware bridge in pure Bash 5.0+ with automated static safety auditing.

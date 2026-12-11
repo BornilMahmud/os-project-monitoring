@@ -1,86 +1,93 @@
 #!/usr/bin/env bash
-# collectors/battery.sh - Power supply, battery state and health collector for SMD-TUI
-# Strictly read-only access to /sys/class/power_supply/
+# collectors/battery.sh - Read-only battery & power telemetry (/sys/class/power_supply + WSL2 host)
 
-BATTERY_PRESENT="false"
-BATTERY_PERCENT="N/A"
-BATTERY_STATUS="Not Present / AC"
-BATTERY_HEALTH="N/A"
-BATTERY_TECH="N/A"
-BATTERY_POWER_W="0.0"
-BATTERY_NAME="None"
+BATTERY_PRESENT="false"; BATTERY_PERCENT="N/A"; BATTERY_STATUS="Not Present / AC"
+BATTERY_HEALTH="N/A"; BATTERY_TECH="N/A"; BATTERY_POWER_W="0.0"; BATTERY_NAME="None"
+BATTERY_RUNTIME="N/A"; BATTERY_VOLTAGE="N/A"
+_BAT_LAST_HOST_CHECK=0
 
-# Collect battery metrics from /sys/class/power_supply
+_battery_collect_wsl_host() {
+    command -v powershell.exe >/dev/null 2>&1 || return 0
+    local now; now=$(date +%s)
+    # Cache host WMI query for 10s to keep 2s UI loop fast
+    [[ $(( now - _BAT_LAST_HOST_CHECK )) -lt 10 ]] && return 0
+    _BAT_LAST_HOST_CHECK="$now"
+
+    local raw
+    raw=$(powershell.exe -NoProfile -NonInteractive -Command "
+        \$b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (\$b) { \"\$(\$b.Name)|\$(\$b.EstimatedChargeRemaining)|\$(\$b.BatteryStatus)|\$(\$b.Status)|\$(\$b.Chemistry)|\$(\$b.EstimatedRunTime)|\$(\$b.DesignVoltage)\" }
+    " 2>/dev/null | tr -d '\r' | head -n 1 || true)
+
+    [[ -n "$raw" ]] || { BATTERY_PRESENT="false"; BATTERY_STATUS="Not Present / AC"; return 0; }
+
+    IFS='|' read -r b_name b_pct b_code b_health b_chem b_run b_mv <<< "$raw"
+    BATTERY_PRESENT="true"
+    BATTERY_NAME="${b_name:-Host Battery}"
+    [[ "$b_pct" =~ ^[0-9]+$ ]] && BATTERY_PERCENT="$b_pct" || BATTERY_PERCENT="N/A"
+    BATTERY_HEALTH="${b_health:-OK}"
+
+    case "$b_code" in
+        1) BATTERY_STATUS="Discharging" ;;
+        2) BATTERY_STATUS="AC Connected" ;;
+        3) BATTERY_STATUS="Full" ;;
+        6|7|8|9) BATTERY_STATUS="Charging" ;;
+        *) BATTERY_STATUS="Active ($b_code)" ;;
+    esac
+
+    case "$b_chem" in
+        6) BATTERY_TECH="Li-Ion" ;;
+        8) BATTERY_TECH="Li-Poly" ;;
+        2|*) BATTERY_TECH="Rechargeable" ;;
+    esac
+
+    if [[ "$b_run" =~ ^[0-9]+$ ]] && [[ $b_run -gt 0 && $b_run -lt 100000 ]]; then
+        BATTERY_RUNTIME="${b_run} min"
+    else
+        BATTERY_RUNTIME="AC Mains"
+    fi
+
+    if [[ "$b_mv" =~ ^[0-9]+$ ]] && [[ $b_mv -gt 0 ]]; then
+        BATTERY_VOLTAGE=$(printf "%d.%02d V" "$(( b_mv / 1000 ))" "$(( (b_mv % 1000) / 10 ))")
+    fi
+}
+
 battery_collect() {
     local sys_root="${1:-/sys}"
-
-    BATTERY_PRESENT="false"
-    BATTERY_PERCENT="N/A"
-    BATTERY_STATUS="Not Present / AC"
-    BATTERY_HEALTH="N/A"
-    BATTERY_TECH="N/A"
-    BATTERY_POWER_W="0.0"
-    BATTERY_NAME="None"
-
     local ps_dir="$sys_root/class/power_supply"
-    if [[ ! -d "$ps_dir" ]]; then
-        return 0
-    fi
+    local -a bat_dirs=()
 
-    local bat_dirs=()
-    while IFS= read -r -d '' bd; do
-        bat_dirs+=("$bd")
-    done < <(find "$ps_dir" -maxdepth 1 -name "BAT*" -o -name "battery*" -print0 2>/dev/null || true)
-
-    # If no BAT* named dirs, scan all dirs in power_supply for type=Battery
-    if [[ ${#bat_dirs[@]} -eq 0 ]]; then
-        while IFS= read -r -d '' d; do
-            if [[ -f "$d/type" && -r "$d/type" ]]; then
-                local ptype
-                ptype=$(cat "$d/type" 2>/dev/null || true)
-                if [[ "$ptype" == "Battery" ]]; then
-                    bat_dirs+=("$d")
-                fi
-            fi
-        done < <(find "$ps_dir" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null || true)
-    fi
-
-    if [[ ${#bat_dirs[@]} -eq 0 ]]; then
-        return 0
-    fi
-
-    local primary_bat="${bat_dirs[0]}"
-    BATTERY_NAME="$(basename "$primary_bat")"
-    BATTERY_PRESENT="true"
-
-    if [[ -f "$primary_bat/capacity" && -r "$primary_bat/capacity" ]]; then
-        local cap
-        cap=$(cat "$primary_bat/capacity" 2>/dev/null || echo 0)
-        if [[ "$cap" =~ ^[0-9]+$ ]]; then
-            BATTERY_PERCENT="$cap"
+    if [[ -d "$ps_dir" ]]; then
+        local bd d
+        while IFS= read -r -d '' bd; do bat_dirs+=("$bd"); done < <(find "$ps_dir" -maxdepth 1 \( -name "BAT*" -o -name "battery*" \) -print0 2>/dev/null || true)
+        if [[ ${#bat_dirs[@]} -eq 0 ]]; then
+            while IFS= read -r -d '' d; do
+                [[ -r "$d/type" && "$(cat "$d/type" 2>/dev/null)" == "Battery" ]] && bat_dirs+=("$d")
+            done < <(find "$ps_dir" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null || true)
         fi
     fi
 
-    if [[ -f "$primary_bat/status" && -r "$primary_bat/status" ]]; then
-        BATTERY_STATUS=$(cat "$primary_bat/status" 2>/dev/null || echo "Unknown")
-    fi
-
-    if [[ -f "$primary_bat/health" && -r "$primary_bat/health" ]]; then
-        BATTERY_HEALTH=$(cat "$primary_bat/health" 2>/dev/null || echo "Good")
-    fi
-
-    if [[ -f "$primary_bat/technology" && -r "$primary_bat/technology" ]]; then
-        BATTERY_TECH=$(cat "$primary_bat/technology" 2>/dev/null || echo "N/A")
-    fi
-
-    # Read power consumption if available (in micro-watts or micro-amperes)
-    if [[ -f "$primary_bat/power_now" && -r "$primary_bat/power_now" ]]; then
-        local p_now
-        p_now=$(cat "$primary_bat/power_now" 2>/dev/null || echo 0)
-        if [[ "$p_now" =~ ^[0-9]+$ ]] && [[ $p_now -gt 0 ]]; then
-            local watts=$(( p_now / 1000000 ))
-            local decimals=$(( (p_now % 1000000) / 10000 ))
-            BATTERY_POWER_W=$(printf "%d.%02d" "$watts" "$decimals")
+    if [[ ${#bat_dirs[@]} -eq 0 ]]; then
+        if [[ "$sys_root" == "/sys" && -f "/proc/version" ]] && grep -qi "microsoft" /proc/version 2>/dev/null; then
+            _battery_collect_wsl_host
+            return 0
         fi
+        BATTERY_PRESENT="false"; BATTERY_PERCENT="N/A"; BATTERY_STATUS="Not Present / AC"
+        BATTERY_HEALTH="N/A"; BATTERY_TECH="N/A"; BATTERY_POWER_W="0.0"; BATTERY_NAME="None"
+        BATTERY_RUNTIME="N/A"; BATTERY_VOLTAGE="N/A"
+        return 0
+    fi
+
+    local primary="${bat_dirs[0]}"
+    BATTERY_NAME="$(basename "$primary")"; BATTERY_PRESENT="true"
+    BATTERY_PERCENT="N/A"; BATTERY_STATUS="Unknown"; BATTERY_HEALTH="N/A"; BATTERY_TECH="N/A"; BATTERY_POWER_W="0.0"
+
+    [[ -r "$primary/capacity" ]] && { local cap; cap=$(cat "$primary/capacity" 2>/dev/null || echo 0); [[ "$cap" =~ ^[0-9]+$ ]] && BATTERY_PERCENT="$cap"; }
+    [[ -r "$primary/status" ]] && BATTERY_STATUS=$(cat "$primary/status" 2>/dev/null || echo "Unknown")
+    [[ -r "$primary/health" ]] && BATTERY_HEALTH=$(cat "$primary/health" 2>/dev/null || echo "Good")
+    [[ -r "$primary/technology" ]] && BATTERY_TECH=$(cat "$primary/technology" 2>/dev/null || echo "N/A")
+    if [[ -r "$primary/power_now" ]]; then
+        local p_now; p_now=$(cat "$primary/power_now" 2>/dev/null || echo 0)
+        [[ "$p_now" =~ ^[0-9]+$ && $p_now -gt 0 ]] && BATTERY_POWER_W=$(printf "%d.%02d" "$(( p_now / 1000000 ))" "$(( (p_now % 1000000) / 10000 ))")
     fi
 }

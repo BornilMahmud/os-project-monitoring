@@ -1,126 +1,61 @@
 #!/usr/bin/env bash
-# core/calculations.sh - Pure Bash mathematical and formatting utilities for SMD-TUI
+# core/calculations.sh - Pure Bash integer/fixed-point math and unit formatters
 
-# Calculate integer percentage: (part * 100) / total
-# Returns 0 if total <= 0
 calc_percent() {
-    local part="${1:-0}"
-    local total="${2:-0}"
-
-    if [[ -z "$total" || "$total" -le 0 ]]; then
+    local part="${1:-0}" total="${2:-0}"
+    if [[ -z "$total" || "$total" -le 0 || -z "$part" || "$part" -le 0 ]]; then
         echo 0
         return 0
     fi
-
-    if [[ -z "$part" || "$part" -le 0 ]]; then
-        echo 0
-        return 0
-    fi
-
-    local percent=$(( (part * 100) / total ))
-    if [[ $percent -gt 100 ]]; then
-        percent=100
-    fi
-    echo "$percent"
+    local pct=$(( (part * 100) / total ))
+    [[ $pct -gt 100 ]] && pct=100
+    echo "$pct"
 }
 
-# Calculate rate per second: delta / elapsed_seconds
-# Returns 0 if elapsed_seconds <= 0
 calc_rate() {
-    local delta="${1:-0}"
-    local elapsed="${2:-0}"
-
-    if [[ -z "$elapsed" || "$elapsed" -le 0 ]]; then
+    local delta="${1:-0}" elapsed="${2:-0}"
+    if [[ -z "$elapsed" || "$elapsed" -le 0 || -z "$delta" || "$delta" -le 0 ]]; then
         echo 0
         return 0
     fi
-
-    if [[ -z "$delta" || "$delta" -le 0 ]]; then
-        echo 0
-        return 0
-    fi
-
     echo $(( delta / elapsed ))
 }
 
-# Calculate delta between two counters, handling possible reset or overflow
-calc_delta() {
-    local cur="${1:-0}"
-    local prev="${2:-0}"
-
-    if [[ -z "$cur" || "$cur" -lt 0 ]]; then cur=0; fi
-    if [[ -z "$prev" || "$prev" -lt 0 ]]; then prev=0; fi
-
-    if [[ "$cur" -lt "$prev" ]]; then
-        echo 0
-    else
-        echo $(( cur - prev ))
-    fi
-}
-
-# Restrict an integer value within [min, max]
 clamp() {
-    local val="${1:-0}"
-    local min="${2:-0}"
-    local max="${3:-100}"
-
-    if [[ "$val" -lt "$min" ]]; then
-        echo "$min"
-    elif [[ "$val" -gt "$max" ]]; then
-        echo "$max"
-    else
-        echo "$val"
+    local val="${1:-0}" min="${2:-0}" max="${3:-100}"
+    if [[ "$val" -lt "$min" ]]; then echo "$min"
+    elif [[ "$val" -gt "$max" ]]; then echo "$max"
+    else echo "$val"
     fi
 }
 
-# Format byte count into human-readable string (B, KB, MB, GB, TB) with 2 decimals
 format_bytes() {
     local bytes="${1:-0}"
-
-    # Handle negative or zero
     if [[ -z "$bytes" || "$bytes" -le 0 ]]; then
         echo "0 B"
         return 0
     fi
-
-    local kb=1024
-    local mb=$(( 1024 * 1024 ))
-    local gb=$(( 1024 * 1024 * 1024 ))
-    local tb=$(( 1024 * 1024 * 1024 * 1024 ))
-
-    if [[ "$bytes" -lt "$kb" ]]; then
+    if [[ "$bytes" -lt 1024 ]]; then
         echo "${bytes} B"
-    elif [[ "$bytes" -lt "$mb" ]]; then
-        local int=$(( bytes / kb ))
-        local rem=$(( ((bytes % kb) * 100) / kb ))
-        printf "%d.%02d KB\n" "$int" "$rem"
-    elif [[ "$bytes" -lt "$gb" ]]; then
-        local int=$(( bytes / mb ))
-        local rem=$(( ((bytes % mb) * 100) / mb ))
-        printf "%d.%02d MB\n" "$int" "$rem"
-    elif [[ "$bytes" -lt "$tb" ]]; then
-        local int=$(( bytes / gb ))
-        local rem=$(( ((bytes % gb) * 100) / gb ))
-        printf "%d.%02d GB\n" "$int" "$rem"
-    else
-        local int=$(( bytes / tb ))
-        local rem=$(( ((bytes % tb) * 100) / tb ))
-        printf "%d.%02d TB\n" "$int" "$rem"
+        return 0
     fi
+
+    local spec
+    for spec in "1099511627776:TB" "1073741824:GB" "1048576:MB" "1024:KB"; do
+        local unit="${spec%%:*}" label="${spec##*:}"
+        if [[ "$bytes" -ge "$unit" ]]; then
+            printf "%d.%02d %s\n" "$(( bytes / unit ))" "$(( ((bytes % unit) * 100) / unit ))" "$label"
+            return 0
+        fi
+    done
 }
 
-# Format transfer speed (bytes per second)
 format_speed() {
-    local bps="${1:-0}"
-    local formatted
-    formatted=$(format_bytes "$bps")
-    echo "${formatted}/s"
+    printf "%s/s\n" "$(format_bytes "${1:-0}")"
 }
 
-# Format duration in seconds into human-readable time (e.g. 1d 04h 32m 10s)
 format_duration() {
     local total_sec="${1:-0}"
-
     if [[ -z "$total_sec" || "$total_sec" -le 0 ]]; then
         echo "0s"
         return 0
@@ -131,32 +66,13 @@ format_duration() {
     local m=$(( (total_sec % 3600) / 60 ))
     local s=$(( total_sec % 60 ))
 
-    local out=""
     if [[ $d -gt 0 ]]; then
-        out="${d}d "
-    fi
-
-    if [[ $d -gt 0 || $h -gt 0 ]]; then
-        if [[ $d -gt 0 ]]; then
-            out="${out}$(printf "%02dh " "$h")"
-        else
-            out="${out}${h}h "
-        fi
-    fi
-
-    if [[ $d -gt 0 || $h -gt 0 || $m -gt 0 ]]; then
-        if [[ $d -gt 0 || $h -gt 0 ]]; then
-            out="${out}$(printf "%02dm " "$m")"
-        else
-            out="${out}${m}m "
-        fi
-    fi
-
-    if [[ $d -gt 0 || $h -gt 0 || $m -gt 0 ]]; then
-        out="${out}$(printf "%02ds" "$s")"
+        printf "%dd %02dh %02dm %02ds\n" "$d" "$h" "$m" "$s"
+    elif [[ $h -gt 0 ]]; then
+        printf "%dh %02dm %02ds\n" "$h" "$m" "$s"
+    elif [[ $m -gt 0 ]]; then
+        printf "%dm %02ds\n" "$m" "$s"
     else
-        out="${s}s"
+        printf "%ds\n" "$s"
     fi
-
-    echo "$out"
 }

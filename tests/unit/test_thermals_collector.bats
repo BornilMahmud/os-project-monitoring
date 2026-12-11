@@ -26,6 +26,8 @@ teardown() {
     [ "$THERMAL_STATUS" = "OK" ]
     [ "$THERMAL_COUNT" -eq 2 ]
     [ "$THERMAL_CPU_TEMP" -eq 52 ]
+    [ "$THERMAL_AVG_TEMP" -eq 50 ]
+    [ "$THERMAL_MAX_TEMP" -eq 52 ]
     [ "${THERMAL_NAMES[0]}" = "x86_pkg_temp" ]
     [ "${THERMAL_TEMPS[0]}" -eq 52 ]
     [ "${THERMAL_NAMES[1]}" = "acpitz" ]

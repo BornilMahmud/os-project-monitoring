@@ -30,3 +30,12 @@ setup() {
 
     [ "$ALERTS_ACTIVE_COUNT" -eq 0 ]
 }
+
+@test "alerts_evaluate deduplicates repeated identical alerts in history log" {
+    alerts_evaluate 92 50 "N/A" 40
+    alerts_evaluate 92 50 "N/A" 40
+
+    [ "$ALERTS_ACTIVE_COUNT" -eq 1 ]
+    [ "${#ALERT_ACTIVE_MSGS[@]}" -eq 1 ]
+    [ "${#ALERT_METRIC[@]}" -eq 1 ]
+}

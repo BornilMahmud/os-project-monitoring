@@ -44,7 +44,7 @@ SMD-TUI 2.0 explicitly prohibits and contains **zero instances** of:
 ## 4. Automated Safety Audit Verification
 
 Compliance with this policy is automatically verified as part of the regression test suite:
-- File: [`tests/regression/test_safety_audit.bats`](file:///d:/Programming/Programming/projects/os%20porject/tests/regression/test_safety_audit.bats)
+- File: [`tests/regression/test_safety_audit.bats`](../tests/regression/test_safety_audit.bats)
 - Audit Checks:
   - Scans all scripts for any occurrence of `sudo`.
   - Scans for any write redirection or pipes targeting `/proc/` or `/sys/`.
